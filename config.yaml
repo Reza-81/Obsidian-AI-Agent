@@ -1,0 +1,31 @@
+vault_path: "E:/test_obsidian_vault/My New Obsidian - test"
+index_dir: ".index/chroma"
+
+model:
+  provider: "lmstudio"
+  model: "gemma-3-4b-it"
+  api_base: "http://127.0.0.1:1234"
+  api_key: "lm-studio"
+  temperature: 0.2
+  memory_tokens: 3000
+  context_window: 8192
+  fallback_model: "gpt-3.5-turbo"
+
+embeddings:
+  provider: "lmstudio"
+  model_name: "text-embedding-nomic-embed-text-1.5"
+  api_base: "http://127.0.0.1:1234"
+  api_key: "lm-studio"
+  embed_batch_size: 1
+
+retrieval:
+  chunk_tokens: 800
+  overlap_tokens: 100
+
+crud:
+  confirm_destructive: true
+  quarantine_dir: "_trash"
+
+server:
+  host: "127.0.0.1"
+  port: 8080
