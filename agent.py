@@ -8,9 +8,10 @@ from llama_index.core.agent.workflow.react_agent import ReActAgent
 from llama_index.core.agent.workflow.workflow_events import AgentOutput
 from llama_index.core.memory import ChatMemoryBuffer
 
-from lmstudio_rest_api import LMStudioLLM
+from lmstudio_api import LMStudioLLM
 from indexing import build_or_load_index
 from settings import Config, load_config
+from models import configure_models
 from tools import build_toolkit
 
 
@@ -41,6 +42,7 @@ def _build_lmstudio_llm(cfg: Config) -> LMStudioLLM:
 def create_agent(verbose: bool = False) -> Tuple[ReActAgent, ChatMemoryBuffer]:
     """Instantiate a ReAct agent wired to the Obsidian toolset."""
     cfg = load_config()
+    configure_models(cfg)
     index = build_or_load_index(cfg)
     llm = _build_lmstudio_llm(cfg)
     tools = build_toolkit(index)

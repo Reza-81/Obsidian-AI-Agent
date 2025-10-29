@@ -2,6 +2,7 @@ from pydantic import BaseModel
 from pathlib import Path
 import yaml
 
+
 class Config(BaseModel):
     vault_path: str
     index_dir: str = ".index/chroma"
