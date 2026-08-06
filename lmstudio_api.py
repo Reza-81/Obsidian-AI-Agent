@@ -1,11 +1,11 @@
-from typing import List, Sequence
 import asyncio
+from collections.abc import Sequence
 from urllib.parse import urlparse
 
-from openai import OpenAI as OpenAIClient
+from llama_index.core.base.llms.types import LLMMetadata, MessageRole
 from llama_index.core.embeddings import BaseEmbedding
 from llama_index.llms.openai import OpenAI as LlamaOpenAI
-from llama_index.core.base.llms.types import LLMMetadata, MessageRole
+from openai import OpenAI as OpenAIClient
 from pydantic import PrivateAttr
 
 
@@ -40,32 +40,32 @@ class LMStudioEmbedding(BaseEmbedding):
             normalized = normalized.rstrip("/") + "/v1"
         return normalized
 
-    def _embed_batch(self, texts: Sequence[str]) -> List[List[float]]:
+    def _embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
         texts = [t.replace("\n", " ") for t in texts]
         response = self._client.embeddings.create(model=self.model, input=texts)
         return [d.embedding for d in response.data]
 
     # LlamaIndex hooks
-    def _get_query_embedding(self, query: str) -> List[float]:
+    def _get_query_embedding(self, query: str) -> list[float]:
         return self._embed_batch([query])[0]
 
-    def _get_text_embedding(self, text: str) -> List[float]:
+    def _get_text_embedding(self, text: str) -> list[float]:
         return self._embed_batch([text])[0]
 
-    def _get_text_embeddings(self, texts: Sequence[str]) -> List[List[float]]:
-        out: List[List[float]] = []
+    def _get_text_embeddings(self, texts: Sequence[str]) -> list[list[float]]:
+        out: list[list[float]] = []
         for i in range(0, len(texts), self.embed_batch_size):
             out.extend(self._embed_batch(texts[i:i + self.embed_batch_size]))
         return out
 
     # Async versions for newer LlamaIndex
-    async def _aget_query_embedding(self, query: str) -> List[float]:
+    async def _aget_query_embedding(self, query: str) -> list[float]:
         return await asyncio.to_thread(self._get_query_embedding, query)
 
-    async def _aget_text_embedding(self, text: str) -> List[float]:
+    async def _aget_text_embedding(self, text: str) -> list[float]:
         return await asyncio.to_thread(self._get_text_embedding, text)
 
-    async def _aget_text_embeddings(self, texts: Sequence[str]) -> List[List[float]]:
+    async def _aget_text_embeddings(self, texts: Sequence[str]) -> list[list[float]]:
         return await asyncio.to_thread(self._get_text_embeddings, texts)
 
 
@@ -98,10 +98,6 @@ class LMStudioLLM(LlamaOpenAI):
             api_key=api_key,
             **kwargs,
         )
-
-        self._actual_model = model
-        self._context_window = context_window
-        self._fallback_model = fallback_model
 
         # After initialization, switch to the real LM Studio model id.
         self.model = self._actual_model
