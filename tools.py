@@ -1,19 +1,23 @@
-from pathlib import Path
-from typing import List, Dict, Optional
-import frontmatter
-import shutil
+"""Agent tools for working with notes in the Obsidian vault.
+
+Each function in this module is exposed to the ReAct agent as a
+LlamaIndex ``FunctionTool`` via :func:`build_toolkit`.
+"""
+
 import re
-from datetime import date
-from jinja2 import Template
-
+import shutil
+from datetime import datetime
 from functools import partial
+from pathlib import Path
 
+import frontmatter
 from llama_index.core.tools import FunctionTool
 
 from settings import load_config
 
 CFG = load_config()
 VAULT = CFG.vault
+
 
 def _norm(path: str) -> Path:
     """Normalize a vault-relative path and prevent path traversal."""
@@ -22,15 +26,20 @@ def _norm(path: str) -> Path:
         raise ValueError("Path escapes vault root")
     return p
 
+
 def _read_md(path: Path) -> frontmatter.Post:
-    return frontmatter.load(path)
+    with path.open("r", encoding="utf-8") as f:
+        return frontmatter.load(f)
 
-def _write_md(path: Path, post: frontmatter.Post):
+
+def _write_md(path: Path, post: frontmatter.Post) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    frontmatter.dump(post, path)
+    with path.open("w", encoding="utf-8") as f:
+        frontmatter.dump(post, f)
 
-def search_notes(query: str, k: int = 8, tags: Optional[List[str]] = None, index=None):
-    """Wrapper around index.as_query_engine with simple packaging of sources."""
+
+def search_notes(query: str, index, k: int = 8, tags: list[str] | None = None) -> dict:
+    """Query the vector index and repackage the answer plus its sources."""
     if index is None:
         raise ValueError("Index handle is required")
     qe = index.as_query_engine(similarity_top_k=k)
@@ -47,7 +56,9 @@ def search_notes(query: str, k: int = 8, tags: Optional[List[str]] = None, index
         })
     return {"answer": str(resp), "sources": sources}
 
-def create_note(path: str, title: Optional[str] = None, front: Optional[dict] = None, body: str = ""):
+
+def create_note(path: str, title: str | None = None, front: dict | None = None, body: str = "") -> dict:
+    """Create a new markdown note at ``path`` (relative to the vault)."""
     p = _norm(path)
     if p.exists():
         raise FileExistsError(f"{path} already exists")
@@ -60,13 +71,14 @@ def create_note(path: str, title: Optional[str] = None, front: Optional[dict] = 
     _write_md(p, post)
     return {"created": str(p)}
 
-def edit_note(path: str, patch: Dict):
+
+def edit_note(path: str, patch: dict) -> dict:
     """
-    patch = {
-      "mode": "append" | "replace" | "heading",
-      "text": "...",
-      "heading": "Optional heading name for mode='heading'"
-    }
+    Edit a note. ``patch`` supports three modes:
+
+    - ``append``: append text to the note body.
+    - ``replace``: replace the entire body.
+    - ``heading``: append text under a matching heading (creating it if absent).
     """
     p = _norm(path)
     if not p.exists():
@@ -88,9 +100,7 @@ def edit_note(path: str, patch: Dict):
         pattern = rf"(^#+\s+{re.escape(heading)}\s*$[\s\S]*?)(?=^#|\Z)"
         m = re.search(pattern, body, flags=re.MULTILINE)
         if m:
-            start, end = m.span()
-            section = m.group(1)
-            # Insert just before the section end
+            end = m.end()
             body = body[:end] + "\n" + text + body[end:]
         else:
             body = body.rstrip() + f"\n\n## {heading}\n{text}\n"
@@ -101,8 +111,11 @@ def edit_note(path: str, patch: Dict):
     _write_md(p, post)
     return {"edited": str(p)}
 
-def rename_note(old_path: str, new_path: str):
-    src = _norm(old_path); dst = _norm(new_path)
+
+def rename_note(old_path: str, new_path: str) -> dict:
+    """Rename a note and rewrite ``[[wikilinks]]`` pointing to it."""
+    src = _norm(old_path)
+    dst = _norm(new_path)
     if not src.exists():
         raise FileNotFoundError(old_path)
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -120,7 +133,9 @@ def rename_note(old_path: str, new_path: str):
             md.write_text(new_txt, encoding="utf-8")
     return {"renamed": {"from": str(src), "to": str(dst)}}
 
-def delete_note(path: str, confirm: bool = False):
+
+def delete_note(path: str, confirm: bool = False) -> dict:
+    """Soft-delete a note by moving it into the quarantine directory."""
     if CFG.crud.get("confirm_destructive", True) and not confirm:
         return {"needs_confirmation": True, "hint": "Pass confirm=True to proceed."}
     p = _norm(path)
@@ -132,9 +147,11 @@ def delete_note(path: str, confirm: bool = False):
     shutil.move(p, dst)
     return {"deleted": True, "moved_to": str(dst)}
 
-def daily_note(d: Optional[str] = None, template: Optional[str] = None):
+
+def daily_note(d: str | None = None, template: str | None = None) -> dict:
+    """Open (or create) today's daily note, optionally from a template."""
     if not d:
-        d = date.today().isoformat()
+        d = datetime.now().astimezone().date().isoformat()
     rel = f"Daily/{d}.md"
     p = _norm(rel)
     if p.exists():
@@ -148,13 +165,8 @@ def daily_note(d: Optional[str] = None, template: Optional[str] = None):
     _write_md(p, post)
     return {"created": str(p)}
 
-# LlamaIndex tool wrappers (Functions)
-search_notes_tool = FunctionTool.from_defaults(
-    fn=lambda query, k=8, tags=None, index=None: search_notes(query, k, tags, index),
-    name="search_notes",
-    description="Search notes and return answer+sources."
-)
 
+# LlamaIndex tool wrappers
 create_note_tool = FunctionTool.from_defaults(
     fn=create_note, name="create_note", description="Create a new markdown note."
 )
