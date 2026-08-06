@@ -1,62 +1,42 @@
+"""Command-line chat interface for the Obsidian ReAct agent."""
+
 from __future__ import annotations
 
 import asyncio
 import sys
-from typing import Tuple
 
+from llama_index.core import Settings
 from llama_index.core.agent.workflow.react_agent import ReActAgent
 from llama_index.core.agent.workflow.workflow_events import AgentOutput
 from llama_index.core.memory import ChatMemoryBuffer
 
-from lmstudio_api import LMStudioLLM
 from indexing import build_or_load_index
-from settings import Config, load_config
 from models import configure_models
+from settings import Config, load_config
+from setup_langfuse import setup_langfuse
 from tools import build_toolkit
 
 
-def _build_lmstudio_llm(cfg: Config) -> LMStudioLLM:
-    """Create an OpenAI-compatible LLM client targeting LM Studio."""
-    model_cfg = cfg.model or {}
-    model_name = (
-        model_cfg.get("model")
-        or model_cfg.get("llm")
-        or "lmstudio"
-    )
-    api_base = model_cfg.get("api_base") or "http://localhost:1234/v1"
-    api_key = model_cfg.get("api_key") or "lm-studio"
-    temperature = model_cfg.get("temperature", 0.2)
-    context_window = model_cfg.get("context_window", 8192)
-    fallback_model = model_cfg.get("fallback_model", "gpt-3.5-turbo")
-
-    return LMStudioLLM(
-        model=model_name,
-        base_url=api_base,
-        api_key=api_key,
-        temperature=temperature,
-        context_window=context_window,
-        fallback_model=fallback_model,
-    )
-
-
-def create_agent(verbose: bool = False) -> Tuple[ReActAgent, ChatMemoryBuffer]:
+def create_agent(cfg: Config, verbose: bool = False) -> ReActAgent:
     """Instantiate a ReAct agent wired to the Obsidian toolset."""
-    cfg = load_config()
+    setup_langfuse()  # optional tracing; no-op without Langfuse credentials
     configure_models(cfg)
     index = build_or_load_index(cfg)
-    llm = _build_lmstudio_llm(cfg)
+
     tools = build_toolkit(index)
 
-    memory_tokens = cfg.model.get("memory_tokens", 3000)
-    memory = ChatMemoryBuffer.from_defaults(token_limit=memory_tokens)
-
-    agent = ReActAgent(
+    return ReActAgent(
         tools=tools,
-        llm=llm,
+        llm=Settings.llm,
         streaming=True,
         verbose=verbose,
     )
-    return agent, memory
+
+
+def make_memory(cfg: Config) -> ChatMemoryBuffer:
+    """Create a chat memory buffer sized from the configuration."""
+    memory_tokens = (cfg.model or {}).get("memory_tokens", 3000)
+    return ChatMemoryBuffer.from_defaults(token_limit=memory_tokens)
 
 
 async def chat_loop(agent: ReActAgent, memory: ChatMemoryBuffer) -> None:
@@ -82,7 +62,7 @@ async def chat_loop(agent: ReActAgent, memory: ChatMemoryBuffer) -> None:
 
         try:
             result: AgentOutput = await handler  # type: ignore[assignment]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - surface agent errors to the user
             print(f"Agent> [error] {exc}")
             continue
 
@@ -95,10 +75,12 @@ async def chat_loop(agent: ReActAgent, memory: ChatMemoryBuffer) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the CLI."""
-    _ = argv or sys.argv[1:]
-    agent, memory = create_agent(verbose=True)
+    args = list(argv if argv is not None else sys.argv[1:])
+    cfg = load_config()
+    verbose = "--verbose" in args
+    agent = create_agent(cfg, verbose=verbose)
     try:
-        asyncio.run(chat_loop(agent, memory))
+        asyncio.run(chat_loop(agent, make_memory(cfg)))
     except KeyboardInterrupt:
         print("\nBye.")
     return 0
